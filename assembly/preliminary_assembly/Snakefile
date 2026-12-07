@@ -1,0 +1,71 @@
+
+
+
+SAMPLES,=glob_wildcards("data/{sample}.fastq.gz")
+
+rule all:
+   input:
+      expand("output/03nanoplot/{sample}/NanoStats.txt", sample=SAMPLES),
+      expand("output/05nucmer/{sample}_nucmer_dotplot.pdf", sample=SAMPLES),
+      expand("output/07sendsketch/{sample}", sample=SAMPLES)
+      #expand("output/06mosdepth/{sample}/mapped_reads.bam", sample=SUBSET),
+
+
+
+rule nanoplot0:
+   input:
+      fastq="data/{sample}.fastq.gz"
+   output:
+      "output/01nanoplot/{sample}/NanoStats.txt"
+   shell: """
+      NanoPlot -t 16 \
+         --fastq {input} \
+         --drop_outliers \
+         --outdir output/01nanoplot/{wildcards.sample}
+   """
+
+
+
+
+rule chopper:
+   input:
+      fastq="data/{sample}.fastq.gz"
+   output:
+      "output/02chopper/{sample}_QCd.fastq.gz"
+   params:
+      minq=10,      # minimum average quality
+      minlen=1000   # minimum read length
+   shell: """
+      gunzip -c {input} | \
+         chopper --threads 16 -q {params.minq} -l {params.minlen} 2> {output}.log | gzip > {output}
+   """
+
+
+
+
+rule nanoplot1:
+   input:
+      fastq="output/02chopper/{sample}_QCd.fastq.gz"
+   output:
+      "output/03nanoplot/{sample}/NanoStats.txt"
+   shell: """
+      NanoPlot -t 16 \
+         --fastq {input} \
+         --outdir output/03nanoplot/{wildcards.sample}
+   """
+
+
+
+
+rule flye:
+   input:
+      "output/02chopper/{sample}_QCd.fastq.gz"
+   output:
+      "output/04flye/{sample}/assembly.fasta"
+   shell: """
+      flye \
+         --threads 24 \
+         --iterations 3 \
+         --nano-hq {input} \
+         --out-dir output/04flye/{wildcards.sample}  > logs/flye_{wildcards.sample}.log 2>&1
+   """
