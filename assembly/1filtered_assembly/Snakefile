@@ -1,0 +1,146 @@
+
+import pandas as pd
+import os
+
+
+# sample names as prefix of fastq files
+SAMPLES,=glob_wildcards("input/{sample}_supv5.fastq.gz")
+
+# Read the sample file that has the percentage of best bases to keep; used by filtlong
+sample_bases = pd.read_csv("input/sample_bases_to_keep.csv", sep=",", names=["sample", "percent"], index_col="sample")
+
+
+rule all:
+   input:
+      expand("output/06hifiasm_medaka/{sample}/consensus.fastq.quality", sample=SAMPLES)
+
+
+# call seal
+# assign reads to sequences
+# at the end, generated a "clean" fastq of reads mapped to nuclear genome of EFB plus unmapped
+rule seal:
+   input:
+      ref="input/reference_contaminants_EFB.fasta",
+      reads="input/{sample}_supv5.fastq.gz"
+   output:
+      "output/01seal/{sample}/{sample}_filt_reads.fastq.gz"
+   params:
+      stats="output/01seal/{sample}/stats.txt",
+      pattern="output/01seal/{sample}/out_%.fastq.gz",
+      prefix="output/01seal/{sample}/",
+      cpus=8
+   log:
+      "logs/{sample}_seal.log"
+   shell: """
+      seal.sh \
+         -Xmx36g \
+         in={input.reads} \
+         ref={input.ref}  \
+         pattern={params.pattern} \
+         outu={params.prefix}/unmapped.fastq.gz \
+         ambig=all \
+         stats={params.stats} \
+         threads={params.cpus} > {log} 2>&1
+
+      cat {params.prefix}/out_EFB_OR-Ennis-d_best_reads_flye*.fastq.gz {params.prefix}/unmapped.fastq.gz > {params.prefix}/{wildcards.sample}_filt_reads.fastq.gz
+
+      # remove unecessary files to save space
+      rm -rf {params.prefix}/out_*contig*.fastq.gz {params.prefix}/out_EFB_OR-Ennis-d_best_reads_flye*.fastq.gz
+
+   """
+
+
+
+
+# keep only the best reads
+rule select_best_reads:
+    input:
+        fastq="output/01seal/{sample}/{sample}_filt_reads.fastq.gz"
+    output:
+        "output/02filtlong/{sample}/{sample}_supv5_clean_best.fastq.gz"
+    params:
+        percent=lambda wildcards: sample_bases.loc[wildcards.sample, "percent"]
+    log:
+        "logs/{sample}_filtlong.log"
+    shell: """
+        (filtlong \
+           --min_length 1000 \
+           --keep_percent {params.percent} {input.fastq} | \
+           pigz -p 8 > {output}) 2> >(tee {log} >&2)
+    """
+
+
+
+
+
+rule hifiasm:
+   input:
+      "output/02filtlong/{sample}/{sample}_supv5_clean_best.fastq.gz"
+   output:
+      "output/05hifiasm/{sample}/{sample}.asm.bp.p_ctg.gfa"
+   params:
+      nanopore="--ont",
+      cpus=24
+   log:
+      "logs/{sample}_hifiasm.log"
+   shell: """
+      /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/programs/hifiasm/hifiasm \
+         {params.nanopore} \
+         -t {params.cpus} \
+         -o {output} \
+         {input} > {log} 2>&1
+   """
+
+
+
+rule hifiasm_to_fasta:
+   input:
+      "output/05hifiasm/{sample}/{sample}.asm.bp.p_ctg.gfa"
+   output:
+      "output/05hifiasm/{sample}/{sample}.asm.bp.p_ctg.fasta"
+   shell: """
+      awk '/^S/{{print ">"$2;print $3}}' {input} > {output}
+   """
+
+
+
+
+
+# polish assemblies with medaka
+rule medaka_polish_hifiasm:
+   input:
+      fasta="output/05hifiasm/{sample}/{sample}.asm.bp.p_ctg.fasta",
+      fastq="output/02filtlong/{sample}/{sample}_supv5_clean_best.fastq.gz"
+   output:
+      fastq="output/06hifiasm_medaka/{sample}/consensus.fastq"
+   params:
+      model="r1041_e82_400bps_sup_v5.0.0",
+      cores=8,
+      batch=10,
+      outdir="output/06hifiasm_medaka/{sample}",
+      reportquality="-q"
+   log:
+      "logs/{sample}_hifiasm_medaka.log"
+   shell: """
+      medaka_consensus \
+         -d {input.fasta} \
+         -i {input.fastq} \
+         -t {params.cores} \
+         -m {params.model} \
+         -b {params.batch} \
+         {params.reportquality} \
+         -o {params.outdir} > {log} 2>&1
+   """
+
+
+# split fastq into chunks and check with seqtk
+# splitting speeds up seqtk check
+rule check_base_quality_hifiasm:
+   input:
+      "output/06hifiasm_medaka/{sample}/consensus.fastq"
+   output:
+      "output/06hifiasm_medaka/{sample}/consensus.fastq.quality"
+   shell: """
+      seqkit sliding --threads 2 -g -s 10000 -W 10000 {input} | seqtk fqchk -q0 - > {output}
+   """
+
