@@ -1,0 +1,65 @@
+
+
+SAMPLES,=glob_wildcards("../input/{sample}.fasta")
+
+
+rule all:
+   input:
+      expand("output/{sample}/{sample}_tcdb_classification.txt", sample=SAMPLES)
+
+
+
+rule blastp :
+   input:
+      qry="../input/{sample}.fasta",
+      db="/nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021.fasta"
+   output:
+      "output/{sample}/{sample}_tcdb_blastfmt6.txt"
+   threads:
+      6
+   shell: """
+      blastp \
+         -query {input.qry} \
+         -db {input.db} \
+         -outfmt "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore qlen slen" \
+         -num_threads {threads} \
+         -evalue 1e-10 \
+         -max_target_seqs 1 \
+         -max_hsps 1 > {output}
+   """
+
+
+
+rule filter_blastp:
+   input:
+      "output/{sample}/{sample}_tcdb_blastfmt6.txt"
+   output:
+      "output/{sample}/{sample}_tcdb_blastfmt6_filt.txt"
+   shell: """
+      cat {input} | \
+         awk '{{if(($8-$7+1)/$13 >= 0.5 && ($10-$9+1)/$14 >= 0.5) print $0}}' | \
+         cut -f 1-12 > {output}
+   """
+
+
+
+
+rule classify_transporters:
+   input:
+      blast="output/{sample}/{sample}_tcdb_blastfmt6_filt.txt",
+      db="/nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021_families.txt"
+   output:
+      "output/{sample}/{sample}_tcdb_classification.txt"
+   shell: """
+      paste \
+         <(cut -f 1 {input.blast}) \
+         <(cut -f 2 {input.blast} | \
+            awk -v FS="|" '{{print $NF}}' | \
+            awk -v FS="." -v OFS="." '{{print $1,$2,$3}}' | \
+            while read ID; do
+               grep -m 1 -w $ID {input.db}
+            done) > {output}
+   """
+
+
+

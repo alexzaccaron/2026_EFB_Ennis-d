@@ -1,0 +1,62 @@
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 6
+Rules claiming more threads will be scaled down.
+Job stats:
+job                      count    min threads    max threads
+---------------------  -------  -------------  -------------
+all                          1              1              1
+blastp                       1              6              6
+classify_transporters        1              1              1
+total                        3              1              6
+
+Select jobs to execute...
+
+[Tue Aug  4 14:45:12 2026]
+rule blastp:
+    input: ../input/OR-Ennis-d.fasta, /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021.fasta
+    output: output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt
+    jobid: 2
+    reason: Missing output files: output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt
+    wildcards: sample=OR-Ennis-d
+    threads: 6
+    resources: tmpdir=/scratch
+
+
+      blastp          -query ../input/OR-Ennis-d.fasta          -db /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021.fasta          -outfmt "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore qlen slen"          -num_threads 6          -evalue 1e-10          -max_target_seqs 1          -max_hsps 1 > output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt
+   
+[Tue Aug  4 14:50:44 2026]
+Finished job 2.
+1 of 3 steps (33%) done
+Select jobs to execute...
+
+[Tue Aug  4 14:50:44 2026]
+rule classify_transporters:
+    input: output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt, /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021_families.txt
+    output: output/OR-Ennis-d/OR-Ennis-d_tcdb_classification.txt
+    jobid: 1
+    reason: Missing output files: output/OR-Ennis-d/OR-Ennis-d_tcdb_classification.txt; Input files updated by another job: output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt
+    wildcards: sample=OR-Ennis-d
+    resources: tmpdir=/scratch
+
+
+      paste          <(cut -f 1 output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt)          <(cut -f 2 output/OR-Ennis-d/OR-Ennis-d_tcdb_blastfmt6.txt |             awk -v FS="|" '{print $NF}' |             awk -v FS="." -v OFS="." '{print $1,$2,$3}' |             while read ID; do
+               grep -m 1 -w $ID /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/db/tcdb/tcdb_20241021_families.txt
+            done) > output/OR-Ennis-d/OR-Ennis-d_tcdb_classification.txt
+   
+[Tue Aug  4 14:50:48 2026]
+Finished job 1.
+2 of 3 steps (67%) done
+Select jobs to execute...
+
+[Tue Aug  4 14:50:48 2026]
+localrule all:
+    input: output/OR-Ennis-d/OR-Ennis-d_tcdb_classification.txt
+    jobid: 0
+    reason: Input files updated by another job: output/OR-Ennis-d/OR-Ennis-d_tcdb_classification.txt
+    resources: tmpdir=/scratch
+
+[Tue Aug  4 14:50:48 2026]
+Finished job 0.
+3 of 3 steps (100%) done
+Complete log: .snakemake/log/2026-08-04T144512.686405.snakemake.log

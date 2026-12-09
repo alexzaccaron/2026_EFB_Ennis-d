@@ -1,0 +1,127 @@
+
+
+SAMPLES,=glob_wildcards("../input/{sample}.fasta")
+#SAMPLES=["DE"]
+
+rule all:
+   input:
+      expand("signalp6_out/{sample}/prediction_results.txt", sample=SAMPLES),
+      expand("signalp5_out/{sample}/prediction_results.txt", sample=SAMPLES),
+      expand("signalp_merged/{sample}/secreted_proteins_mature.fasta", sample=SAMPLES),
+      #expand("signalp_merged/{sample}/secreted_proteins_mature_noTM_effectorp.txt", sample=SAMPLES)
+
+
+
+rule signalp6:
+   input:
+      "../input/{sample}.fasta"
+   params:
+      prefix="signalp6_out/{sample}/",
+      fmt="none",
+      org="euk"
+   output:
+      "signalp6_out/{sample}/prediction_results.txt"
+   log:
+      "logs/{sample}.log"
+   shell: """
+      signalp6-cpu \
+         --organism {params.org} \
+         --format {params.fmt} \
+         --fastafile {input} \
+         --output_dir {params.prefix} > {log} 2>&1
+   """
+
+
+
+
+rule signalp5:
+   input:
+      "../input/{sample}.fasta"
+   output:
+      prefix="signalp5_out/{sample}/prediction_results.txt"
+   params:
+      fmt="short",
+      org="euk"
+   shell: """
+      signalp-5 \
+         -fasta {input} \
+         -org {params.org} \
+         -format {params.fmt} \
+         -stdout > {output}
+   """
+
+
+
+rule merge_predictions:
+   input:
+      fasta="../input/{sample}.fasta",
+      signalp5="signalp5_out/{sample}/prediction_results.txt",
+      signalp6="signalp6_out/{sample}/prediction_results.txt"
+   output:
+      "signalp_merged/{sample}/secreted_proteins.fasta"
+   shell: """
+      cat {input.signalp5} {input.signalp6} | \
+         awk -v FS="\\t" 'substr($2,1,2)=="SP"' | \
+         awk '{{print $1}}' | \
+         sort -u  | seqtk subseq {input.fasta} - > {output}
+   """
+
+
+
+rule get_mature_proteins:
+   input:
+      fasta="../input/{sample}.fasta",
+      signalp5="signalp5_out/{sample}/prediction_results.txt",
+      signalp6="signalp6_out/{sample}/prediction_results.txt"
+   output:
+      "signalp_merged/{sample}/secreted_proteins_mature.fasta"
+   shell: """
+      cat {input.signalp5} {input.signalp6} | \
+         awk -v FS="\\t" 'substr($2,1,2)=="SP"' | \
+         sort -k1,1 | \
+         sed 's/CS pos: //g; s/\. .*//g' | \
+         tr '-' '\\t' | \
+         awk '{{print $1"\\t"$NF}}' | \
+         bedtools groupby -g 1 -c 2 -o min | \
+         awk '{{print $1":"$2"-"9999}}' | \
+         while read LOCUS; do
+            samtools faidx {input.fasta} $LOCUS | sed 's/:.*//g'; done > {output}
+   """
+
+
+
+# rum TMHMM on the mature secreted proteins, i.e., no signal peptide at the N terminus
+rule tmhmm:
+   input:
+      "signalp_merged/{sample}/secreted_proteins_mature.fasta"
+   output:
+      "signalp_merged/{sample}/secreted_proteins_mature_tmhmm.txt"
+   shell: """
+      tmhmm {input} > {output}
+      rm -rf TMHMM_*
+   """
+
+
+
+# get proteins with no transmembrane domain
+rule get_mature_proteins_no_TM:
+   input:
+      tmhmm="signalp_merged/{sample}/secreted_proteins_mature_tmhmm.txt",
+      fasta="signalp_merged/{sample}/secreted_proteins_mature.fasta"
+   output:
+      "signalp_merged/{sample}/secreted_proteins_mature_noTM.fasta"
+   shell: """
+      grep "Number of predicted TMHs" {input.tmhmm} | \
+         awk '{{if($NF==0) print $2}}' | seqtk subseq -l 60 {input.fasta} - > {output}
+   """
+
+
+rule run_effectorp:
+   input:
+      "signalp_merged/{sample}/secreted_proteins_mature_noTM.fasta"
+   output:
+      "signalp_merged/{sample}/secreted_proteins_mature_noTM_effectorp.txt"
+   shell: """
+      python /nfs7/BPP/Weisberg_Lab/lab_members/zaccaron/programs/EffectorP-3.0/EffectorP.py -f -i {input} -o {output}
+   """
+
